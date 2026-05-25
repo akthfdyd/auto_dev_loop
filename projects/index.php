@@ -67,10 +67,10 @@ function getProjectStatus(string $path): array
     }
 
     if ($hasPlanMd || $hasSpecMd) {
-        return ['status' => 'preparing', 'label' => '준비 중', 'rate' => null];
+        return ['status' => 'preparing', 'label' => '개발 중', 'rate' => null];
     }
 
-    return ['status' => 'noindex', 'label' => 'NO INDEX', 'rate' => null];
+    return ['status' => 'noindex', 'label' => '계획 중', 'rate' => null];
 }
 
 function getProjectEntries(string $dir): array
@@ -306,8 +306,8 @@ $projects = getProjectEntries($root);
         <button class="filter-btn active" data-filter="all" onclick="setFilter('all')">전체</button>
         <button class="filter-btn" data-filter="available" onclick="setFilter('available')">사용 가능</button>
         <button class="filter-btn" data-filter="testing" onclick="setFilter('testing')">테스트 중</button>
-        <button class="filter-btn" data-filter="preparing" onclick="setFilter('preparing')">준비 중</button>
-        <button class="filter-btn" data-filter="noindex" onclick="setFilter('noindex')">NO INDEX</button>
+        <button class="filter-btn" data-filter="preparing" onclick="setFilter('preparing')">개발 중</button>
+        <button class="filter-btn" data-filter="noindex" onclick="setFilter('noindex')">계획 중</button>
     </div>
     <?php endif; ?>
 

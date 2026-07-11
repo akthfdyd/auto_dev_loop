@@ -334,6 +334,11 @@ async function main() {
 main();
 ```
 
+> **주의(실측):** `page.close()` 직후 스크립트가 바로 종료되면, 실제 탭이 닫히기 전에 프로세스가
+> 먼저 끝나 탭이 잠깐(또는 계속) 남아있는 경우가 있었다. `node ... && curl -s http://localhost:9222/json/list`
+> 로 확인했을 때 탭이 남아 있으면, `curl "http://localhost:9222/json/close/<targetId>"`로 강제 정리한다
+> (`<targetId>`는 `/json/list` 응답의 `id` 필드).
+
 ```bash
 node /tmp/chrome-driver/<project-name>/test-login.mjs
 ```

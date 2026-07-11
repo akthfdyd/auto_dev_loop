@@ -10,7 +10,8 @@
 
 - **현재 경로(워크스페이스 루트)에는 어떤 파일도 추가하지 않는다.**
 - 새로운 파일, 디렉토리는 반드시 `projects/` 하위에 생성한다.
-- 예외 없음. `AGENTS.md`, `CMUX.md`, `start_server.sh` 등 기존 워크스페이스 파일은 수정하지 않는다.
+- 예외 없음. `AGENTS.md`, `CHROME.md`, `start_server.sh` 등 기존 워크스페이스 파일은 수정하지 않는다.
+- 브라우저 자동화 스크립트(Playwright 등)는 `projects/` 하위가 아닌 스크래치 경로(`/tmp/chrome-driver/<project-name>/`)에 작성한다. 자세한 내용은 `CHROME.md` 참조.
 
 ### 0.2 프로젝트 생성 위치
 
@@ -97,40 +98,39 @@ mkdir -p projects/<project-name>/{plan,spec,todo,test,result,service}
 
 #### 테스트 실행 방법
 
-- **CMUX 브라우저 자동화** 기반으로 진행한다 (참조: `CMUX.md`)
+- **로컬 크롬(`localhost:9222` 원격 디버깅) + Playwright 자동화** 기반으로 진행한다 (참조: `CHROME.md`)
+- 디버깅 크롬은 **사용자가 미리 수동으로 켜 둔다.** 에이전트는 켜져 있는지 확인만 하고, 꺼져 있으면 사용자에게 실행을 요청한다.
 - **테스트 전용 서버를 별도로 열지 않는다.** 반드시 `start_server.sh`를 사용한다.
 - 기본 플로우:
 
 ```bash
+# 0. 디버깅 크롬이 켜져 있는지 확인 (꺼져 있으면 사용자에게 요청)
+curl -s http://localhost:9222/json/version
+
 # 1. 워크스페이스 루트에서 start_server.sh 실행 (백그라운드)
 ./start_server.sh &
 
-# 2. CMUX 브라우저로 테스트 (프로젝트 경로로 접근)
-cmux browser open http://localhost:8000/<project-name>/service/index.html
-cmux browser surface:2 wait --load-state complete --timeout-ms 15000
-cmux browser surface:2 snapshot --interactive --compact
+# 2. Playwright 스크립트 작성 (/tmp/chrome-driver/<project-name>/ 아래) 후 실행
+#    스크립트 내용은 CHROME.md 4장 예시 참조
+node /tmp/chrome-driver/<project-name>/test-<항목>.mjs
 
 # 3. 각 항목 검증 후 test/ 문서에 [o] 체크
 ```
 
-- 실패 시 디버그:
-
-```bash
-cmux browser surface:2 console list
-cmux browser surface:2 errors list
-cmux browser surface:2 screenshot --out /tmp/debug.png
-```
+- 실패 시 디버그: 스크립트 안에서 `page.on('console', ...)`/`page.on('pageerror', ...)`로 로그를 수집하고,
+  `page.screenshot({ path: '/tmp/debug.png' })`로 스크린샷을 남긴다 (`CHROME.md` 2.8, 3장 참조).
 
 #### 테스트 종료 후 정리 (필수)
 
-**테스트가 끝나면 브라우저 탭을 닫는다.**
+**테스트가 끝나면 스크립트 안에서 브라우저 탭을 닫는다.**
 
-```bash
-cmux browser surface:<N> tab close
+```javascript
+await page.close();     // 탭 닫기
+await browser.close();  // CDP 연결 종료 (9222 크롬 프로세스는 유지됨)
 ```
 
 - `start_server.sh`는 워크스페이스에서 계속 유지된다. 여러 프로젝트를 동시에 개발할 수 있으므로 종료하지 않는다.
-- 브라우저 탭만 반드시 닫아 리소스를 확보한다.
+- 디버깅 크롬 프로세스 자체도 종료하지 않는다 (사용자가 직접 켠 것이므로 여러 테스트에서 계속 재사용). 탭만 반드시 닫아 리소스를 확보한다.
 
 #### 반복 수정 사이클
 
@@ -198,8 +198,8 @@ cmux browser surface:<N> tab close
 │                    (무한 반복)                             │
 │                                                           │
 │     ⚠ 테스트 종료 시 정리:                                 │
-│       cmux browser tab close →  브라우저 탭 닫기           │
-│       (start_server.sh는 유지)                             │
+│       page.close() → 브라우저 탭 닫기                      │
+│       (start_server.sh, 디버깅 크롬 프로세스는 유지)         │
 ├─────────────────────────────────────────────────────────┤
 │  6. result/ 작성                                         │
 │     전체 todo/test [o] 완료 후 최종 보고서 작성            │
@@ -243,6 +243,6 @@ cmux browser surface:<N> tab close
 | `plan/` | **무엇을** 만들 것인가 |
 | `spec/` | **어떻게** 만들 것인가 (명세) |
 | `todo/` | **뭘 코딩**할 것인가 (체크) |
-| `test/` | **잘 되나** 확인 (체크, CMUX 자동화) |
+| `test/` | **잘 되나** 확인 (체크, Chrome(9222)+Playwright 자동화) |
 | `result/` | **결과** 보고서 |
 | `service/` | **실제 코드** (문서 금지) |

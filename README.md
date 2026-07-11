@@ -1,6 +1,6 @@
 # 자동 개발 루프 (Auto Dev Loop)
 
-에이전트 기반 자동 개발 워크스페이스. 프로젝트 기획부터 구현, 테스트, 최종 보고까지의 전체 사이클을 표준화된 디렉토리 구조와 CMUX 브라우저 자동화로 실행합니다.
+에이전트 기반 자동 개발 워크스페이스. 프로젝트 기획부터 구현, 테스트, 최종 보고까지의 전체 사이클을 표준화된 디렉토리 구조와 로컬 크롬(`localhost:9222` 원격 디버깅) + Playwright 브라우저 자동화로 실행합니다.
 
 ---
 
@@ -9,7 +9,7 @@
 ```
 auto_dev_loop/
 ├── AGENTS.md            # 에이전트 가이드 (개발 프로세스 정의)
-├── CMUX.md              # CMUX 브라우저 자동화 가이드
+├── CHROME.md            # 로컬 크롬(9222) + Playwright 브라우저 자동화 가이드
 ├── GUIDE_GAME.md        # 게임 프로젝트 가이드 (선택)
 ├── start_server.sh      # PHP 개발 서버 실행 스크립트
 ├── projects/            # 모든 프로젝트 루트 (서버 document root)
@@ -52,7 +52,7 @@ mkdir -p projects/<project-name>/{plan,spec,todo,test,result,service}
 | `plan/` | 기능, 방향성, 기술 스택 정의 | `.md` |
 | `spec/` | 상세 명세 (데이터 모델, UI, 알고리즘) | `.md` |
 | `todo/` | 구현 단위 체크리스트 | `.md` |
-| `test/` | 동작 검증 체크리스트 (CMUX 자동화) | `.md` |
+| `test/` | 동작 검증 체크리스트 (Chrome(9222)+Playwright 자동화) | `.md` |
 | `result/` | 최종 개발 완료 보고서 | `.md` |
 | `service/` | 실제 서비스 코드 | `.html`, `.js`, `.css` 등 |
 
@@ -105,39 +105,40 @@ mkdir -p projects/<project-name>/{plan,spec,todo,test,result,service}
 
 ---
 
-## 테스트 (CMUX 브라우저 자동화)
+## 테스트 (로컬 크롬 9222 + Playwright 자동화)
 
-테스트는 CMUX 브라우저 자동화를 기반으로 진행합니다. 별도 테스트 서버를 열지 않고, 반드시 `start_server.sh`를 사용합니다.
+테스트는 사용자가 미리 켜 둔 디버깅 크롬(`localhost:9222`)에 Playwright로 연결해 진행합니다. 별도 테스트
+서버를 열지 않고, 반드시 `start_server.sh`를 사용합니다. 디버깅 크롬을 켜는 방법과 전체 명령 레퍼런스는
+`CHROME.md`를 참고하세요.
 
 ### 기본 플로우
 
 ```bash
+# 0. 디버깅 크롬이 켜져 있는지 확인 (꺼져 있으면 사용자에게 요청)
+curl -s http://localhost:9222/json/version
+
 # 1. 워크스페이스 루트에서 서버 실행 (백그라운드)
 ./start_server.sh &
 
-# 2. CMUX 브라우저로 테스트
-cmux browser open http://localhost:8000/<project-name>/service/index.html
-cmux browser surface:2 wait --load-state complete --timeout-ms 15000
-cmux browser surface:2 snapshot --interactive --compact
+# 2. Playwright 스크립트 작성(/tmp/chrome-driver/<project-name>/) 후 실행
+node /tmp/chrome-driver/<project-name>/test-<항목>.mjs
 
 # 3. 각 항목 검증 후 test/ 문서에 [o] 체크
 ```
 
 ### 실패 시 디버그
 
-```bash
-cmux browser surface:2 console list    # 콘솔 로그 확인
-cmux browser surface:2 errors list     # 오류 목록 확인
-cmux browser surface:2 screenshot --out /tmp/debug.png  # 스크린샷 캡처
-```
+스크립트 안에서 `page.on('console', ...)` / `page.on('pageerror', ...)`로 로그를 수집하고
+`page.screenshot({ path: '/tmp/debug.png' })`로 스크린샷을 남깁니다 (`CHROME.md` 참고).
 
 ### 테스트 종료 후 정리
 
-```bash
-cmux browser surface:<N> tab close    # 브라우저 탭 닫기
+```javascript
+await page.close();     // 브라우저 탭 닫기
+await browser.close();  // CDP 연결 종료 (9222 크롬 프로세스는 유지됨)
 ```
 
-> `start_server.sh`는 워크스페이스에서 계속 유지합니다. 브라우저 탭만 닫습니다.
+> `start_server.sh`와 디버깅 크롬 프로세스는 계속 유지합니다. 탭만 닫습니다.
 
 ---
 
@@ -169,4 +170,4 @@ cmux browser surface:<N> tab close    # 브라우저 탭 닫기
 
 ## 기여 및 확장
 
-새 프로젝트를 시작하려면 `AGENTS.md`의 전체 프로세스를 따릅니다. 워크스페이스 정책 변경이 필요한 경우 `AGENTS.md`를 수정하고, CMUX 관련 변경은 `CMUX.md`를 참조합니다.
+새 프로젝트를 시작하려면 `AGENTS.md`의 전체 프로세스를 따릅니다. 워크스페이스 정책 변경이 필요한 경우 `AGENTS.md`를 수정하고, 브라우저 자동화 관련 변경은 `CHROME.md`를 참조합니다.

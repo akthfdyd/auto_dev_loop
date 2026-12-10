@@ -1,65 +1,66 @@
-# CHROME.md — 로컬 크롬(원격 디버깅) 브라우저 자동화
+# CHROME.md — 로컬 헤드리스 크롬(원격 디버깅) 브라우저 자동화
 
-이 워크스페이스는 CMUX 전용 브라우저 자동화 대신, **사용자가 미리 켜 둔 디버깅 크롬(`--remote-debugging-port=9222`)**에
-**Playwright의 CDP 연결(`connectOverCDP`)**로 접속해 테스트를 자동화합니다. OS나 머신에 의존하지 않고
-Node.js + Playwright만 있으면 어디서든 동일하게 동작합니다.
+이 워크스페이스는 CMUX 전용 브라우저 자동화 대신, **로컬 헤드리스 크롬(`--remote-debugging-port=9222`)**에
+**Playwright(playwright-core)의 CDP 연결(`connectOverCDP`)**로 접속해 테스트를 자동화합니다.
+
+> **실행 환경(Termux/proot):** 이 워크스페이스는 Android(Termux) 위 Ubuntu proot에서 구동되며 GUI가 없습니다.
+> "사용자가 GUI 크롬을 미리 켜 둔다"는 것이 불가능하므로, **에이전트가 `/root/workspace/browser-test/bin/chrome-headless`
+> 래퍼로 헤드리스 크롬을 직접 기동**합니다(0장). 2026-12에 전체 플로우(기동 → CDP 연결 → 페이지 로드 → 검증 → 탭 정리)를
+> 실측 검증했습니다.
 
 ---
 
 ## 목차
 
-- [0. 사전 준비 — 디버깅 크롬 켜기 (사용자 수동)](#0-사전-준비--디버깅-크롬-켜기-사용자-수동)
-- [1. 자동화 드라이버 준비 (Playwright + CDP 연결)](#1-자동화-드라이버-준비-playwright--cdp-연결)
+- [0. 사전 준비 — 헤드리스 크롬 기동 (에이전트)](#0-사전-준비--헤드리스-크롬-기동-에이전트)
+- [1. 자동화 드라이버 준비 (playwright-core + CDP 연결)](#1-자동화-드라이버-준비-playwright-core--cdp-연결)
 - [2. 브라우저 자동화 레시피](#2-브라우저-자동화-레시피)
 - [3. 일반 패턴 요약](#3-일반-패턴-요약)
 - [4. 전체 시나리오 스크립트 예시](#4-전체-시나리오-스크립트-예시)
 - [5. CMUX와의 차이점 (중요)](#5-cmux와의-차이점-중요)
+- [6. 이 환경(Termux/proot) 제약 (실측)](#6-이-환경termuxproot-제약-실측)
 
 ---
 
-## 0. 사전 준비 — 디버깅 크롬 켜기 (사용자 수동)
+## 0. 사전 준비 — 헤드리스 크롬 기동 (에이전트)
 
-**에이전트는 디버깅 크롬을 대신 켜줄 수 없습니다.** OS/PC마다 크롬 실행 파일 경로와 실행 방식이 다르므로,
-**테스트를 시작하기 전에 사용자가 직접** 원격 디버깅 포트를 열어 크롬을 실행해야 합니다.
+이 환경에는 GUI 크롬이 없으므로 **에이전트가 직접** `/root/workspace/browser-test/bin/chrome-headless` 래퍼로
+헤드리스 크롬을 기동합니다. 래퍼는 로컬 sysroot 라이브러리와 필수 플래그(`--no-sandbox` 등)를 자동으로 걸어주며,
+추가 인자는 그대로 chromium에 전달됩니다.
 
-```bash
-# Linux
-google-chrome --remote-debugging-port=9222 --user-data-dir=/tmp/chrome-debug-profile
-
-# macOS
-/Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome \
-  --remote-debugging-port=9222 --user-data-dir=/tmp/chrome-debug-profile
-
-# Windows (PowerShell)
-& "C:\Program Files\Google\Chrome\Application\chrome.exe" `
-  --remote-debugging-port=9222 --user-data-dir="C:\chrome-debug-profile"
-```
-
-> `--user-data-dir`는 평소 쓰는 크롬 프로필과 충돌하지 않도록 별도 프로필을 지정하기 위함입니다.
-
-에이전트는 작업을 시작하기 전, 디버깅 크롬이 켜져 있는지 다음으로 확인만 합니다:
+작업을 시작할 때 다음 순서로 확인/기동합니다:
 
 ```bash
+# 1) 이미 떠 있는지 확인
 curl -s http://localhost:9222/json/version
+
+# 2) 응답이 없으면(연결 거부 등) 기동 — 에이전트 세션 종료와 무관하게 생존하도록 setsid 사용
+mkdir -p /tmp/chrome-debug-profile
+setsid nohup /root/workspace/browser-test/bin/chrome-headless \
+  --remote-debugging-port=9222 --user-data-dir=/tmp/chrome-debug-profile \
+  about:blank > /tmp/chrome-debug.log 2>&1 < /dev/null &
+
+# 3) 기동 확인
+sleep 2 && curl -s http://localhost:9222/json/version
 ```
 
-- 응답이 오면 준비 완료.
-- `curl`이 실패하면(연결 거부 등) **사용자에게 디버깅 크롬을 켜 달라고 요청**하고 대기합니다. 에이전트가 임의로
-  일반 크롬을 실행하거나 다른 포트로 대체하지 않습니다.
+- 실측 응답 예: `"Browser": "HeadlessChrome/159.0.8154.6"`
+- `--user-data-dir=/tmp/chrome-debug-profile`은 전용 프로필 격리용입니다 (다른 크롬 실행·일회성 덤프와 충돌 방지).
+- 기동한 크롬 프로세스는 **종료하지 않고** 여러 테스트에서 재사용합니다. 탭만 정리합니다(4장 참조).
+- **격리 원칙:** `browser-test/`는 읽기 전용(래퍼 실행과 require만)이며, 프로필·로그·스크립트 등 스크래치는
+  모두 `/tmp/` 아래에 둡니다. 다른 프로그램이 쓰는 포트·파일·설정을 침범하지 않습니다.
 
 ---
 
-## 1. 자동화 드라이버 준비 (Playwright + CDP 연결)
+## 1. 자동화 드라이버 준비 (playwright-core + CDP 연결)
 
-### 1.1 설치
+### 1.1 드라이버 — 설치 불필요 (playwright-core 재사용)
 
-Chrome을 직접 실행하지 않고 **이미 떠 있는 인스턴스에 연결만** 하므로, Playwright의 번들 브라우저 다운로드는
-필요 없습니다. 패키지만 설치합니다.
+Chrome을 직접 실행하지 않고 **이미 떠 있는 인스턴스에 연결만** 하므로 브라우저 바이너리도, npm 설치도 필요 없습니다.
+`/root/workspace/browser-test/node_modules/`에 이미 설치된 **playwright-core(1.65.x)**를 그대로 사용합니다.
 
-```bash
-npm install -D playwright
-# 브라우저 바이너리 설치(playwright install)는 필요 없음 — 9222의 기존 크롬에 연결만 함
-```
+> `/root/workspace/browser-test/`는 **읽기 전용**입니다. 패키지 추가/업그레이드 금지.
+> 스크립트에서는 절대경로 require 또는 `/tmp` 쪽 심볼릭 링크(1.3)로만 참조합니다.
 
 ### 1.2 연결 헬퍼 스니펫
 
@@ -67,16 +68,21 @@ npm install -D playwright
 없으면 새 탭을 엽니다 — CMUX의 "surface" 개념 대신, 열려 있는 탭 자체가 상태를 유지하는 대상입니다.
 
 ```javascript
-// chrome-connect.mjs (템플릿 — 실행할 스크립트 상단에 포함)
-import { chromium } from 'playwright';
+// chrome-connect.cjs (템플릿 — 실행할 스크립트 상단에 포함)
+const { chromium } = require('/root/workspace/browser-test/node_modules/playwright-core');
 
-export async function connect() {
+async function connect() {
   const browser = await chromium.connectOverCDP('http://localhost:9222');
   const context = browser.contexts()[0] ?? await browser.newContext();
   const page = context.pages()[0] ?? await context.newPage();
   return { browser, context, page };
 }
+
+module.exports = { connect };
 ```
+
+> ESM(`.mjs`)의 `import`는 NODE_PATH를 읽지 않아 모듈 해석이 번거로우므로, 이 워크스페이스의
+> 자동화 스크립트는 **CommonJS(`.cjs`) + 절대경로 require**를 표준으로 합니다.
 
 ### 1.3 스크립트 저장 위치
 
@@ -85,8 +91,14 @@ export async function connect() {
 
 ```bash
 mkdir -p /tmp/chrome-driver/<project-name>
-# 이 아래에 *.mjs 스크립트를 작성 후 `node <script>.mjs`로 실행
+# 이 아래에 *.cjs 스크립트를 작성 후 `node <script>.cjs`로 실행
+
+# (선택) 절대경로 대신 패키지명 require를 쓰고 싶다면 /tmp 쪽에 심볼릭 링크를 만든다
+# ln -s /root/workspace/browser-test/node_modules /tmp/chrome-driver/node_modules
+# → 이후 require('playwright-core')가 /tmp/chrome-driver/** 스크립트에서 해석됨
 ```
+
+> 심볼릭 링크는 `/tmp/` 쪽에만 만든다. `browser-test/` 안쪽은 건드리지 않는다.
 
 ---
 
@@ -303,8 +315,8 @@ await restoredPage.reload();
 `test/` 체크리스트 한 항목을 검증하는 스크립트는 아래처럼 하나의 파일로 작성해 `node`로 실행합니다.
 
 ```javascript
-// /tmp/chrome-driver/<project-name>/test-login.mjs
-import { chromium } from 'playwright';
+// /tmp/chrome-driver/<project-name>/test-login.cjs
+const { chromium } = require('/root/workspace/browser-test/node_modules/playwright-core');
 
 async function main() {
   const browser = await chromium.connectOverCDP('http://localhost:9222');
@@ -340,7 +352,7 @@ main();
 > (`<targetId>`는 `/json/list` 응답의 `id` 필드).
 
 ```bash
-node /tmp/chrome-driver/<project-name>/test-login.mjs
+node /tmp/chrome-driver/<project-name>/test-login.cjs
 ```
 
 ---
@@ -349,12 +361,29 @@ node /tmp/chrome-driver/<project-name>/test-login.mjs
 
 | 항목 | CMUX | Chrome(9222) + Playwright |
 |------|------|----------------------------|
-| 브라우저 실행 | CMUX가 내장 브라우저 서피스를 자동 생성 | **사용자가 수동으로** 디버깅 크롬을 미리 켜야 함 ([0. 사전 준비](#0-사전-준비--디버깅-크롬-켜기-사용자-수동)) |
+| 브라우저 실행 | CMUX가 내장 브라우저 서피스를 자동 생성 | **에이전트가** browser-test 래퍼로 헤드리스 크롬 기동 ([0. 사전 준비](#0-사전-준비--헤드리스-크롬-기동-에이전트)) |
 | 명령 실행 단위 | CLI 명령 한 줄씩 (`cmux browser surface:2 click ...`) | Playwright 스크립트 파일 단위 실행 (`node script.mjs`) — 여러 동작을 한 스크립트에 묶는 것을 권장 |
 | 상태 지속성 | 서피스(surface)가 데몬처럼 상태 유지 | 크롬 프로세스와 탭(DOM, localStorage, 쿠키)은 유지되지만, **콘솔 로그 리스너는 스크립트 실행 중에만 유효** — 과거 로그는 재연결 시 조회 불가 |
 | 콘솔/오류 이력 조회 | `console list` / `errors list`로 언제든 조회 | 액션 전에 `page.on('console', ...)` 리스너를 등록해야 캡처됨. 세션 전체 로그가 필요하면 리스너 전용 스크립트를 `start_server.sh`처럼 백그라운드로 띄워 파일에 append |
 | 탭 정리 | `cmux browser surface:<N> tab close` | `await page.close()` (스크립트 안에서 처리) |
 | 서버 실행 | 워크스페이스 루트의 `start_server.sh` | 동일 — 변경 없음 |
 
-**핵심 원칙:** 디버깅 크롬을 켜는 행위 자체는 에이전트가 대신할 수 없습니다. 연결이 실패하면 즉시 사용자에게
-"디버깅 크롬을 켜 달라"고 안내하고, 임의의 대체 브라우저 실행이나 포트 변경을 시도하지 않습니다.
+**핵심 원칙:** 이 환경에서는 에이전트가 0장의 검증된 명령으로만 헤드리스 크롬을 기동하고, 임의의 대체 브라우저
+실행이나 포트 변경을 시도하지 않습니다. `browser-test/`는 읽기 전용, 스크래치는 `/tmp/` 격리로
+워크스페이스 바깥의 기존 동작에 영향을 주지 않습니다.
+
+---
+
+## 6. 이 환경(Termux/proot) 제약 (실측)
+
+| 제약 | 내용 | 대응 |
+|------|------|------|
+| **폰트 전무** | 시스템에 폰트가 하나도 없어 스크린샷의 텍스트가 tofu도 아니고 **아예 렌더링되지 않음** (실측: 텍스트 영역이 완전 공백) | 기능 판정을 스크린샷으로 하지 않는다. `textContent`, `page.evaluate` DOM 값, `console`/`pageerror` 수집으로 판정 |
+| **innerText 불신뢰** | headless shell에서 `element.innerText`가 빈 값/0을 반환하는 경우가 있음 (`browser-test/README.md` 4.1) | 텍스트 추출은 반드시 `textContent` 기반 |
+| **headless 전용** | GUI/디스플레이가 없으므로 헤드리스 셸만 가능 | 시각 확인을 전제로 하지 않는 테스트 설계 |
+| **백그라운드 생존** | 에이전트 셸 세션이 끝나면 `&`만으로 띄운 프로세스가 함께 죽음 | 서버·크롬 모두 `setsid nohup ... < /dev/null &` 패턴으로 기동 |
+| **start_server.sh 실행 비트 없음** | `./start_server.sh`는 Permission denied (실측) | `bash start_server.sh`로 실행. 워크스페이스 파일이므로 chmod로 고치지 않음 |
+
+스크린샷은 보조 자료로만 저장하고(`page.screenshot({ path: '/tmp/...' })`) 판정 로직에 사용하지 않습니다.
+폰트가 정말 필요해지면 `browser-test/README.md` 2.3의 sysroot 방식을 따를 수 있으나, 이는 `browser-test/`
+읽기 전용 원칙에 대한 예외이므로 반드시 사용자와 상의 후 진행한다 (시스템 설치는 금지).

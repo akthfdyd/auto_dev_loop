@@ -11,7 +11,12 @@
 - **현재 경로(워크스페이스 루트)에는 어떤 파일도 추가하지 않는다.**
 - 새로운 파일, 디렉토리는 반드시 `projects/` 하위에 생성한다.
 - 예외 없음. `AGENTS.md`, `CHROME.md`, `start_server.sh` 등 기존 워크스페이스 파일은 수정하지 않는다.
+- 이 워크스페이스는 Android(Termux) 위 Ubuntu proot에서 구동되며 GUI가 없어 **헤드리스 크롬만 사용할 수 있다.** 브라우저 자동화는 `CHROME.md` 기준을 따른다.
 - 브라우저 자동화 스크립트(Playwright 등)는 `projects/` 하위가 아닌 스크래치 경로(`/tmp/chrome-driver/<project-name>/`)에 작성한다. 자세한 내용은 `CHROME.md` 참조.
+- **워크스페이스 바깥 경로를 건드릴 때는 기존 동작에 영향을 주지 않는다:**
+  - `/root/workspace/browser-test/`는 **읽기 전용** — `bin/chrome-headless`, `bin/webread` 실행과 `node_modules/playwright-core` require만 허용. 파일 추가·수정·삭제 금지.
+  - 자동화 스크립트, 크롬 디버그 프로필, 로그 등 스크래치 산출물은 모두 `/tmp/` 아래에 격리해서 둔다.
+  - 8000(PHP 서버), 9222(디버깅 크롬) 포트/프로세스는 이 워크스페이스 전용으로 유지하며, 다른 프로그램이 쓰는 포트·파일·설정을 침범하지 않는다.
 
 ### 0.2 프로젝트 생성 위치
 
@@ -98,27 +103,34 @@ mkdir -p projects/<project-name>/{plan,spec,todo,test,result,service}
 
 #### 테스트 실행 방법
 
-- **로컬 크롬(`localhost:9222` 원격 디버깅) + Playwright 자동화** 기반으로 진행한다 (참조: `CHROME.md`)
-- 디버깅 크롬은 **사용자가 미리 수동으로 켜 둔다.** 에이전트는 켜져 있는지 확인만 하고, 꺼져 있으면 사용자에게 실행을 요청한다.
+- **헤드리스 크롬(`localhost:9222` 원격 디버깅) + Playwright(playwright-core) 자동화** 기반으로 진행한다 (참조: `CHROME.md`)
+- 이 환경에는 GUI 크롬이 없으므로 **에이전트가 직접 헤드리스 크롬을 띄운다.** 꺼져 있으면 아래 0번 명령으로 기동하고, 이미 떠 있으면 재사용한다.
 - **테스트 전용 서버를 별도로 열지 않는다.** 반드시 `start_server.sh`를 사용한다.
 - 기본 플로우:
 
 ```bash
-# 0. 디버깅 크롬이 켜져 있는지 확인 (꺼져 있으면 사용자에게 요청)
-curl -s http://localhost:9222/json/version
+# 0. 디버깅 크롬이 떠 있는지 확인 → 없으면 에이전트가 기동 (세션과 무관하게 생존)
+curl -s http://localhost:9222/json/version || {
+  mkdir -p /tmp/chrome-debug-profile
+  setsid nohup /root/workspace/browser-test/bin/chrome-headless \
+    --remote-debugging-port=9222 --user-data-dir=/tmp/chrome-debug-profile \
+    about:blank > /tmp/chrome-debug.log 2>&1 < /dev/null &
+  sleep 2
+}
 
-# 1. 워크스페이스 루트에서 start_server.sh 실행 (백그라운드)
-./start_server.sh &
+# 1. 워크스페이스 루트에서 PHP 서버 기동 (start_server.sh에 실행 비트가 없어 bash로 실행)
+setsid nohup bash start_server.sh > /tmp/php-server.log 2>&1 < /dev/null &
 
-# 2. Playwright 스크립트 작성 (/tmp/chrome-driver/<project-name>/ 아래) 후 실행
+# 2. playwright-core 스크립트 작성 (/tmp/chrome-driver/<project-name>/ 아래) 후 실행
 #    스크립트 내용은 CHROME.md 4장 예시 참조
-node /tmp/chrome-driver/<project-name>/test-<항목>.mjs
+node /tmp/chrome-driver/<project-name>/test-<항목>.cjs
 
 # 3. 각 항목 검증 후 test/ 문서에 [o] 체크
 ```
 
-- 실패 시 디버그: 스크립트 안에서 `page.on('console', ...)`/`page.on('pageerror', ...)`로 로그를 수집하고,
-  `page.screenshot({ path: '/tmp/debug.png' })`로 스크린샷을 남긴다 (`CHROME.md` 2.8, 3장 참조).
+- 실패 시 디버그: 스크립트 안에서 `page.on('console', ...)`/`page.on('pageerror', ...)`로 로그를 수집한다.
+  **이 환경은 폰트가 전혀 없어 스크린샷에 텍스트가 렌더링되지 않으므로** 스크린샷은 보조 자료로만 쓰고,
+  기능 판정은 `textContent`/DOM 기반으로 한다 (`CHROME.md` 2.8, 3장, 6장 참조).
 
 #### 테스트 종료 후 정리 (필수)
 
@@ -129,8 +141,8 @@ await page.close();     // 탭 닫기
 await browser.close();  // CDP 연결 종료 (9222 크롬 프로세스는 유지됨)
 ```
 
-- `start_server.sh`는 워크스페이스에서 계속 유지된다. 여러 프로젝트를 동시에 개발할 수 있으므로 종료하지 않는다.
-- 디버깅 크롬 프로세스 자체도 종료하지 않는다 (사용자가 직접 켠 것이므로 여러 테스트에서 계속 재사용). 탭만 반드시 닫아 리소스를 확보한다.
+- `start_server.sh`(PHP 서버)는 워크스페이스에서 계속 유지된다. 여러 프로젝트를 동시에 개발할 수 있으므로 종료하지 않는다.
+- 디버깅 크롬 프로세스 자체도 종료하지 않는다 (에이전트가 띄운 것이지만 여러 테스트에서 계속 재사용). 탭만 반드시 닫아 리소스를 확보한다.
 
 #### 반복 수정 사이클
 
@@ -163,7 +175,7 @@ await browser.close();  // CDP 연결 종료 (9222 크롬 프로세스는 유지
 - 서버 실행 시 이 디렉토리를 document root로 한다.
 
 ```bash
-# 실행 예 — 워크스페이스 루트에서 start_server.sh 사용
+# 실행 예 — 워크스페이스 루트에서 `bash start_server.sh` 사용 (실행 비트 없음)
 # URL: http://localhost:8000/<project-name>/service/index.html
 ```
 
@@ -243,6 +255,6 @@ await browser.close();  // CDP 연결 종료 (9222 크롬 프로세스는 유지
 | `plan/` | **무엇을** 만들 것인가 |
 | `spec/` | **어떻게** 만들 것인가 (명세) |
 | `todo/` | **뭘 코딩**할 것인가 (체크) |
-| `test/` | **잘 되나** 확인 (체크, Chrome(9222)+Playwright 자동화) |
+| `test/` | **잘 되나** 확인 (체크, 헤드리스 크롬(9222)+Playwright 자동화) |
 | `result/` | **결과** 보고서 |
 | `service/` | **실제 코드** (문서 금지) |

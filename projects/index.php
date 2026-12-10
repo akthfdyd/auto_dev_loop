@@ -183,10 +183,14 @@ $projects = getProjectEntries($root);
         .filter-wrap {
             display: flex;
             gap: 8px;
-            margin-bottom: 24px;
+            width: 100%;
+            max-width: 640px;
+            margin: 0 auto 24px;
         }
 
         .filter-btn {
+            flex: 0 0 auto;
+            white-space: nowrap;
             padding: 6px 14px;
             border-radius: 8px;
             border: 1px solid #30363d;
@@ -285,6 +289,45 @@ $projects = getProjectEntries($root);
         }
 
         .hidden { display: none !important; }
+
+        @media (max-width: 600px) {
+            body {
+                padding: 32px 12px;
+            }
+
+            h1 {
+                font-size: 1.5rem;
+                margin-bottom: 28px;
+            }
+
+            .search-wrap {
+                margin-bottom: 20px;
+            }
+
+            /* 모바일에서는 상태 칩 5개를 한 행에 균등하게 배치한다. */
+            .filter-wrap {
+                display: grid;
+                grid-template-columns: repeat(5, minmax(0, 1fr));
+                gap: 4px;
+                margin-bottom: 20px;
+            }
+
+            .filter-btn {
+                min-width: 0;
+                padding: 6px 2px;
+                font-size: clamp(0.66rem, 2.9vw, 0.75rem);
+                line-height: 1.3;
+                letter-spacing: -0.04em;
+            }
+
+            .grid {
+                grid-template-columns: minmax(0, 1fr);
+            }
+
+            .card {
+                padding: 20px;
+            }
+        }
     </style>
 </head>
 <body>

@@ -81,6 +81,10 @@ function getProjectEntries(string $dir): array
             continue;
         }
         $name = $item->getFilename();
+        // `_`/`.` 접두 디렉토리는 프로젝트가 아닌 인프라 자산(_pwa 등)이므로 스캔에서 제외
+        if ($name[0] === '_' || $name[0] === '.') {
+            continue;
+        }
         $path = $item->getPathname();
 
         // 1순위: service/ 하위의 index.html / index.php
@@ -130,8 +134,15 @@ $projects = getProjectEntries($root);
 <html lang="ko">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Project Dashboard</title>
+    <link rel="manifest" href="/_pwa/manifest.json">
+    <meta name="theme-color" content="#0d1117">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Dashboard">
+    <link rel="apple-touch-icon" href="/_pwa/icon-180.png">
     <style>
         *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -195,7 +206,8 @@ $projects = getProjectEntries($root);
             border-radius: 8px;
             border: 1px solid #30363d;
             background: #161b22;
-            color: #8b949e;\            font-size: 0.82rem;
+            color: #8b949e;
+            font-size: 0.82rem;
             cursor: pointer;
             transition: border-color 0.2s, color 0.2s, background 0.2s;
         }

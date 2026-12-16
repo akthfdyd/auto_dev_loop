@@ -8,6 +8,172 @@ $root = __DIR__;
 $baseUrl = rtrim(dirname($_SERVER['SCRIPT_NAME']), '/');
 
 /**
+ * 문서 보기: ?browse=<프로젝트>/<하위경로>
+ * - 디렉토리: 파일/폴더 목록
+ * - .md 파일: 원문 텍스트 표시
+ * - 그 외 파일: 정적 URL로 리다이렉트
+ */
+if (isset($_GET['browse'])) {
+    $rel = trim((string)$_GET['browse'], '/');
+    $segs = $rel === '' ? [] : explode('/', $rel);
+    foreach ($segs as $sg) {
+        if ($sg === '' || $sg === '.' || $sg === '..' || $sg[0] === '.') { http_response_code(400); exit('Bad path'); }
+    }
+    if (!$segs || $segs[0][0] === '_') { http_response_code(400); exit('Bad path'); }
+    $real = realpath($root . '/' . implode('/', $segs));
+    $rootReal = realpath($root);
+    if ($real === false || strncmp($real, $rootReal . DIRECTORY_SEPARATOR, strlen($rootReal) + 1) !== 0) {
+        http_response_code(404); exit('Not found');
+    }
+    $enc = fn(array $a) => implode('/', array_map('rawurlencode', $a));
+    if (is_file($real)) {
+        if (strtolower(pathinfo($real, PATHINFO_EXTENSION)) !== 'md') {
+            header('Location: ' . $baseUrl . '/' . $enc($segs));
+            exit;
+        }
+        $isFile = true;
+        $content = file_get_contents($real);
+        $items = [];
+    } else {
+        $isFile = false;
+        $items = [];
+        foreach (new DirectoryIterator($real) as $it) {
+            if ($it->isDot() || $it->getFilename()[0] === '.') continue;
+            $items[] = ['name' => $it->getFilename(), 'dir' => $it->isDir()];
+        }
+        usort($items, fn($a, $b) => ($b['dir'] <=> $a['dir']) ?: strnatcasecmp($a['name'], $b['name']));
+    }
+    $self = $baseUrl . '/index.php?browse=';
+    ?>
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title><?= htmlspecialchars($rel) ?> — 문서 보기</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#0f1117;color:#c9d1d9;padding:20px 14px;max-width:960px;margin:0 auto}
+.crumbs{font-size:.9rem;margin-bottom:16px;word-break:break-all;color:#8b949e}
+.crumbs a{color:#58a6ff;text-decoration:none}
+ul{list-style:none;display:flex;flex-direction:column;gap:8px}
+li a{display:block;padding:12px 16px;background:#161b22;border:1px solid #30363d;border-radius:8px;color:#e6edf3;text-decoration:none;word-break:break-all}
+li a:hover{border-color:#58a6ff}
+pre{white-space:pre-wrap;word-break:break-word;background:#161b22;border:1px solid #30363d;border-radius:8px;padding:16px;font:.88rem/1.6 ui-monospace,Menlo,monospace}
+.empty{color:#484f58;padding:24px;text-align:center}
+.hidden{display:none!important}
+.tabs{display:flex;gap:8px;margin-bottom:12px}
+.tabs button{padding:6px 14px;border-radius:8px;border:1px solid #30363d;background:#161b22;color:#8b949e;font-size:.85rem;cursor:pointer}
+.tabs button.on{border-color:#58a6ff;color:#58a6ff;background:#1c2333}
+.md{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:8px 20px 16px;line-height:1.7;font-size:.95rem;overflow-wrap:anywhere}
+.md h1,.md h2,.md h3,.md h4{color:#e6edf3;margin:1.3em 0 .5em;line-height:1.3}
+.md h1{font-size:1.6rem;border-bottom:1px solid #30363d;padding-bottom:.3em}
+.md h2{font-size:1.3rem;border-bottom:1px solid #30363d;padding-bottom:.3em}
+.md h3{font-size:1.1rem}.md h4{font-size:1rem}
+.md p,.md ul,.md ol,.md blockquote,.md pre,.md table{margin:.7em 0}
+.md ul,.md ol{padding-left:1.5em}
+.md li.task{list-style:none;margin-left:-1.3em}
+.md code{background:#0d1117;border:1px solid #30363d;border-radius:4px;padding:1px 5px;font:.85em ui-monospace,Menlo,monospace}
+.md pre{background:#0d1117;border:1px solid #30363d;border-radius:8px;padding:12px;overflow-x:auto;white-space:pre}
+.md pre code{border:0;padding:0;background:none}
+.md blockquote{border-left:3px solid #30363d;padding-left:12px;color:#8b949e}
+.md table{border-collapse:collapse;display:block;overflow-x:auto}
+.md th,.md td{border:1px solid #30363d;padding:6px 12px}
+.md th{background:#0d1117}
+.md a{color:#58a6ff}
+.md hr{border:0;border-top:1px solid #30363d;margin:1.2em 0}
+.md .done{color:#3fb950}.md .todo{color:#8b949e}.md .drop{color:#6e7681;text-decoration:line-through}
+</style>
+</head>
+<body>
+<div class="crumbs">
+    <a href="<?= $baseUrl ?>/index.php">📦 대시보드</a>
+    <?php $acc = []; foreach ($segs as $i => $sg): $acc[] = $sg; ?>
+        / <?php if ($i < count($segs) - 1): ?>
+            <a href="<?= $self . $enc($acc) ?>"><?= htmlspecialchars($sg) ?></a>
+        <?php else: ?><?= htmlspecialchars($sg) ?><?php endif; ?>
+    <?php endforeach; ?>
+</div>
+<?php if ($isFile): ?>
+    <div class="tabs"><button id="tabMd" class="on">렌더링</button><button id="tabRaw">원문</button></div>
+    <div class="md" id="md"></div>
+    <pre id="raw" class="hidden"><?= htmlspecialchars($content) ?></pre>
+    <script>
+    (function () {
+        const src = <?= json_encode($content, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
+        const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        function inline(t) {
+            const codes = [];
+            t = esc(t).replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return '\u0000' + (codes.length - 1) + '\u0000'; });
+            t = t.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, a, u) => /^(https?:|mailto:|#|\.{0,2}\/|[\w.-]+(\/|$))/i.test(u) ? '<a href="' + u + '">' + a + '</a>' : a);
+            t = t.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>').replace(/~~([^~]+)~~/g, '<del>$1</del>');
+            return t.replace(/\u0000(\d+)\u0000/g, (_, i) => '<code>' + codes[i] + '</code>');
+        }
+        function render(md) {
+            const L = md.replace(/\r\n?/g, '\n').split('\n'); let out = '', i = 0;
+            const isTable = k => /^\s*\|.*\|\s*$/.test(L[k] || '');
+            while (i < L.length) {
+                let l = L[i], m;
+                if ((m = l.match(/^\s*```(.*)$/))) {
+                    const buf = []; i++;
+                    while (i < L.length && !/^\s*```\s*$/.test(L[i])) buf.push(L[i++]);
+                    i++; out += '<pre><code>' + esc(buf.join('\n')) + '</code></pre>'; continue;
+                }
+                if ((m = l.match(/^(#{1,6})\s+(.*)$/))) { const n = Math.min(m[1].length, 4); out += '<h' + n + '>' + inline(m[2]) + '</h' + n + '>'; i++; continue; }
+                if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { out += '<hr>'; i++; continue; }
+                if (isTable(i) && /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(L[i + 1] || '')) {
+                    const row = r => r.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+                    out += '<table><thead><tr>' + row(L[i]).map(c => '<th>' + inline(c) + '</th>').join('') + '</tr></thead><tbody>'; i += 2;
+                    while (i < L.length && isTable(i)) { out += '<tr>' + row(L[i]).map(c => '<td>' + inline(c) + '</td>').join('') + '</tr>'; i++; }
+                    out += '</tbody></table>'; continue;
+                }
+                if (/^\s*>/.test(l)) { const buf = []; while (i < L.length && /^\s*>/.test(L[i])) buf.push(L[i++].replace(/^\s*>\s?/, '')); out += '<blockquote>' + render(buf.join('\n')) + '</blockquote>'; continue; }
+                if (/^\s*([-*+]|\d+\.)\s+/.test(l)) {
+                    const ord = /^\s*\d+\./.test(l); out += ord ? '<ol>' : '<ul>';
+                    while (i < L.length && (m = L[i].match(/^\s*(?:[-*+]|\d+\.)\s+(.*)$/))) {
+                        let t = m[1], c = '', cls = '', k;
+                        if ((k = t.match(/^\[([ oxX])\]\s*(.*)$/))) {
+                            cls = ' class="task"';
+                            c = k[1] === 'o' ? '<span class="done">☑</span> ' : (k[1] === ' ' ? '<span class="todo">☐</span> ' : '<span class="drop">☒</span> ');
+                            t = k[2];
+                            t = k[1].toLowerCase() === 'x' ? '<span class="drop">' + inline(t) + '</span>' : inline(t);
+                        } else t = inline(t);
+                        out += '<li' + cls + '>' + c + t + '</li>'; i++;
+                    }
+                    out += ord ? '</ol>' : '</ul>'; continue;
+                }
+                if (/^\s*$/.test(l)) { i++; continue; }
+                const buf = [];
+                while (i < L.length && !/^\s*$/.test(L[i]) && !/^(#{1,6}\s|\s*```|\s*>|\s*([-*+]|\d+\.)\s)/.test(L[i]) && !isTable(i)) buf.push(L[i++]);
+                if (!buf.length) { buf.push(L[i++]); }
+                out += '<p>' + buf.map(inline).join('<br>') + '</p>';
+            }
+            return out;
+        }
+        const md = document.getElementById('md'), raw = document.getElementById('raw');
+        md.innerHTML = render(src);
+        const tm = document.getElementById('tabMd'), tr = document.getElementById('tabRaw');
+        function show(isMd) { md.classList.toggle('hidden', !isMd); raw.classList.toggle('hidden', isMd); tm.classList.toggle('on', isMd); tr.classList.toggle('on', !isMd); }
+        tm.onclick = () => show(true); tr.onclick = () => show(false);
+    })();
+    </script>
+<?php else: ?>
+    <ul>
+    <?php foreach ($items as $it):
+        $childSegs = array_merge($segs, [$it['name']]);
+        $isMd = !$it['dir'] && strtolower(pathinfo($it['name'], PATHINFO_EXTENSION)) === 'md'; ?>
+        <li><a href="<?= $self . $enc($childSegs) ?>"><?= $it['dir'] ? '📁' : ($isMd ? '📄' : '📎') ?> <?= htmlspecialchars($it['name']) ?></a></li>
+    <?php endforeach; ?>
+    <?php if (!$items): ?><li class="empty">비어 있음</li><?php endif; ?>
+    </ul>
+<?php endif; ?>
+</body>
+</html>
+<?php
+    exit;
+}
+
+/**
  * todo/ 또는 test/ 디렉토리의 .md 파일에서 완료율 계산
  * [o] = 완료, [ ] = 미완료, [x] = 폐기 (제외)
  * 0.0 ~ 1.0 반환, .md 파일 없으면 null
@@ -285,6 +451,25 @@ $projects = getProjectEntries($root);
 
 
 
+
+        .card-actions { display: flex; gap: 8px; margin-top: 4px; }
+        .btn {
+            flex: 1;
+            text-align: center;
+            padding: 10px 12px;
+            border-radius: 8px;
+            border: 1px solid #30363d;
+            background: #0f1117;
+            color: #c9d1d9;
+            font-size: 0.88rem;
+            text-decoration: none;
+            transition: border-color 0.2s, color 0.2s;
+        }
+        .btn:hover { border-color: #58a6ff; color: #58a6ff; }
+        .btn-run { background: #1c2333; color: #58a6ff; border-color: #58a6ff; }
+        .btn-disabled { color: #484f58; cursor: not-allowed; }
+        .btn-disabled:hover { border-color: #30363d; color: #484f58; }
+
         .empty {
             grid-column: 1 / -1;
             text-align: center;
@@ -382,15 +567,22 @@ $projects = getProjectEntries($root);
                         'preparing' => 'badge-preparing',
                         'noindex'   => 'badge-noindex',
                     };
-                    $cardTag = $p['hasIndex'] ? 'a' : 'div';
-                    $href    = $p['hasIndex'] ? 'href="' . htmlspecialchars($p['url']) . '"' : '';
+                    $docUrl = $baseUrl . '/index.php?browse=' . rawurlencode($p['name']);
                 ?>
-                <<?= $cardTag ?> <?= $href ?> class="card<?= $p['hasIndex'] ? ' link' : '' ?>" data-name="<?= htmlspecialchars(strtolower($p['name'])) ?>" data-status="<?= $p['status'] ?>">
+                <div class="card" data-name="<?= htmlspecialchars(strtolower($p['name'])) ?>" data-status="<?= $p['status'] ?>">
                     <div class="card-header">
                         <div class="card-title"><?= htmlspecialchars($p['name']) ?></div>
                         <span class="card-badge <?= $badgeCls ?>"><?= htmlspecialchars($p['label']) ?></span>
                     </div>
-                </<?= $cardTag ?>>
+                    <div class="card-actions">
+                        <a class="btn" href="<?= htmlspecialchars($docUrl) ?>">📄 문서보기</a>
+                        <?php if ($p['hasIndex']): ?>
+                            <a class="btn btn-run" href="<?= htmlspecialchars($p['url']) ?>">▶ 실행</a>
+                        <?php else: ?>
+                            <span class="btn btn-disabled">▶ 실행</span>
+                        <?php endif; ?>
+                    </div>
+                </div>
             <?php endforeach; ?>
         <?php endif; ?>
     </div>
